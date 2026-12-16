@@ -32,11 +32,15 @@ const mocks = {
 	];`,
 	"@/lib/mail-connectors/host": "export function createMailHost(){return {};}",
 	"@/app/(admin)/domains/api": "export async function requestJson(){return {};}",
+	"@/lib/dns-status": "export function summariseDns(){return {};}",
+	"@/lib/domains/dns-audit": "export async function auditDomainDns(){return {};}",
+	"@/lib/domains/service": "export async function getDomainDns(){return {};}",
 };
 
 await build({
 	stdin: {
 		contents: `
+			export { isDomainDnsReady } from './src/lib/domains/dns-view';
 			export { isInboundMxPublished } from './src/lib/domains/receiving-dns';
 			export { connectorSendingPresence } from './src/lib/mail-connectors/registry';
 			export { orderProviderOptions } from './src/app/(admin)/domains/use-mail-providers';
@@ -69,7 +73,7 @@ await build({
 	}],
 });
 
-const { isInboundMxPublished, connectorSendingPresence, orderProviderOptions } = await import(pathToFileURL(join(outDir, "bundle.mjs")).href);
+const { isDomainDnsReady, isInboundMxPublished, connectorSendingPresence, orderProviderOptions } = await import(pathToFileURL(join(outDir, "bundle.mjs")).href);
 
 beforeEach(() => {
 	globalThis.__parityState = state;
@@ -77,12 +81,13 @@ beforeEach(() => {
 	state.presenceResult = null;
 });
 
-test("isInboundMxPublished delegates unknown providers to connector.receiving.matchesMx", async () => {
+test("isDomainDnsReady and isInboundMxPublished delegate unknown providers to connector.receiving.matchesMx", async () => {
+	const env = { BUCKET: { get: async () => null, put: async () => undefined } };
 	state.dnsAnswers = ["10 inbound.mx.nightmail.dev"];
-	assert.equal(await isInboundMxPublished({ hostname: "acme.com", receivingProvider: "nightmail", zoneId: "manual" }), true);
+	assert.equal(await isDomainDnsReady(env, { id: "d1", hostname: "acme.com", receivingProvider: "nightmail", sendingProvider: "none", zoneId: "manual" }), true);
 
 	state.dnsAnswers = ["10 mx.other.test"];
-	assert.equal(await isInboundMxPublished({ hostname: "acme.com", receivingProvider: "nightmail", zoneId: "manual" }), false);
+	assert.equal(await isDomainDnsReady(env, { id: "d1", hostname: "acme.com", receivingProvider: "nightmail", sendingProvider: "none", zoneId: "manual" }), false);
 
 	assert.equal(await isInboundMxPublished({ hostname: "acme.com", receivingProvider: "basic", zoneId: "manual" }), null);
 	assert.equal(await isInboundMxPublished({ hostname: "acme.com", receivingProvider: "unknown", zoneId: "manual" }), null);

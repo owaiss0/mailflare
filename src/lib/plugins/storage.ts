@@ -37,6 +37,18 @@ export function createPluginStorage(env: CloudflareEnv, pluginId: string): Plugi
 				.values({ id: recordKey(pluginId, collection, id), pluginId, collection, recordId: id, ...set })
 				.onConflictDoUpdate({ target: pluginRecords.id, set });
 		},
+		async claim(collection, id, data = {}) {
+			const json = JSON.stringify(data);
+			if (json === undefined || new TextEncoder().encode(json).length > MAX_DATA_BYTES) throw new Error("A plugin record must be JSON of at most 256 KiB");
+			const key = recordKey(pluginId, collection, id);
+			const token = crypto.randomUUID();
+			await getDb(env)
+				.insert(pluginRecords)
+				.values({ id: key, pluginId, collection, recordId: id, data: json, indexKey: token, sortValue: null, updatedAt: new Date() })
+				.onConflictDoNothing();
+			const [row] = await getDb(env).select({ indexKey: pluginRecords.indexKey }).from(pluginRecords).where(eq(pluginRecords.id, key)).limit(1);
+			return row?.indexKey === token;
+		},
 		async delete(collection, id) {
 			await getDb(env).delete(pluginRecords).where(eq(pluginRecords.id, recordKey(pluginId, collection, id)));
 		},

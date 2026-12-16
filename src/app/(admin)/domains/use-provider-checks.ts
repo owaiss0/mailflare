@@ -41,7 +41,7 @@ export function useProviderChecks(domain: Domain) {
 	});
 	const pluginSendingCheck = useQuery({
 		queryKey: ["sending-status", domain.id, pluginSending],
-		queryFn: () => requestJson<{ ok: boolean }>(`/api/domains/${domain.id}/provider-check?provider=${encodeURIComponent(pluginSending!)}&direction=sending`, "GET"),
+		queryFn: () => requestJson<{ ok: boolean; status?: "unknown" }>(`/api/domains/${domain.id}/provider-check?provider=${encodeURIComponent(pluginSending!)}&direction=sending`, "GET"),
 		enabled: !!pluginSending,
 		...options,
 	});
@@ -55,7 +55,7 @@ export function useProviderChecks(domain: Domain) {
 		: data?.credentials === false ? false : data?.view ? data.view.ready : null;
 
 	const verified = pluginSending
-		? (pluginSendingCheck.data ? pluginSendingCheck.data.ok : null)
+		? (pluginSendingCheck.data ? (pluginSendingCheck.data.status === "unknown" ? null : pluginSendingCheck.data.ok) : null)
 		: builtinSending === "resend"
 			? sending.data?.resendStatus ? sending.data.resendStatus === "verified" : null
 			: builtinSending === "ses" ? sending.data?.sesVerified ?? null : null;

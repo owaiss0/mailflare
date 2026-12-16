@@ -19,8 +19,8 @@ export type ConnectorProvider = string;
 
 export type ConnectorDnsRecord = { type: string; name: string; value: string; priority?: number | null; status?: string };
 
-/** What a connector answers when the Domains page asks whether a direction works. `detail` is shown beside a success. */
-export type ConnectorCheck = { ok: boolean; error?: string; detail?: string; configured?: boolean; records?: ConnectorDnsRecord[] };
+/** What a connector answers when the Domains page asks whether a direction works. `detail` is shown beside a success or unknown state. */
+export type ConnectorCheck = { ok: boolean; status?: "unknown"; error?: string; detail?: string; configured?: boolean; records?: ConnectorDnsRecord[] };
 export type ConnectorDomain = DomainRow;
 
 /** What a folder on a mail server holds. `custom` is one the user made. */
@@ -85,6 +85,7 @@ export type MailHost = {
 	/** Access to the plugin's `plugin_records` storage across D1, PostgreSQL, and MySQL. */
 	pluginStorage?: {
 		get<T = unknown>(collection: string, id: string): Promise<T | null>;
+		claim?(collection: string, id: string, data?: unknown): Promise<boolean>;
 		delete?(collection: string, id: string): Promise<void>;
 	};
 	/** Hostnames of the domains that send through this provider. */

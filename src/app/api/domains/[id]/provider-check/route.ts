@@ -28,9 +28,7 @@ export async function GET(request: Request, { params }: Params) {
 	if (provider === "none" || !isMailProvider(provider, direction) || !findMailConnector(provider)) return NextResponse.json({ error: "Unknown provider" }, { status: 400 });
 	const origin = originOf(env, request);
 	const stateKey = `${provider}-${direction}-check` as const;
-	const savedCheck = recheck ? undefined : (await readSavedProviderStates(env, domain))[stateKey] as ConnectorCheck | undefined;
-	const forceRecheck = recheck || !savedCheck?.ok;
-	const check = await readProviderState<ConnectorCheck>(env, domain, stateKey, async () => {
+	const loadCheck = async (): Promise<ConnectorCheck> => {
 		try {
 			const { connector, host } = mailConnector(env, provider);
 			if (direction === "sending") {
@@ -44,7 +42,14 @@ export async function GET(request: Request, { params }: Params) {
 		} catch (error) {
 			return { ok: false, error: error instanceof Error ? error.message : "Could not reach the provider" };
 		}
-	}, { recheck: forceRecheck });
+	};
+	let check: ConnectorCheck;
+	if (!recheck) {
+		const savedCheck = (await readSavedProviderStates(env, domain))[stateKey] as ConnectorCheck | undefined;
+		check = savedCheck?.ok ? savedCheck : await readProviderState(env, domain, stateKey, loadCheck, { recheck: true });
+	} else {
+		check = await readProviderState(env, domain, stateKey, loadCheck, { recheck: true });
+	}
 	const registered = findMailConnector(provider);
 	const hasSetup = direction === "receiving" || !!registered?.sending.setup;
 	const hasTest = direction === "receiving" && !!registered?.receiving.test;

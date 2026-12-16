@@ -60,6 +60,8 @@ export function createMailHost(env: CloudflareEnv, connector: Pick<MailConnector
 				const pluginStorage = createPluginStorage(env, `email-${connector.provider}`);
 				return (await pluginStorage.get<T>(collection, id))?.data ?? null;
 			},
+			claim: (collection: string, id: string, data: unknown = {}) =>
+				createPluginStorage(env, `email-${connector.provider}`).claim(collection, id, data),
 			delete: async (collection: string, id: string) => {
 				const pluginStorage = createPluginStorage(env, `email-${connector.provider}`);
 				await pluginStorage.delete(collection, id);

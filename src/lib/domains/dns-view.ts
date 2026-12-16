@@ -2,6 +2,7 @@ import { summariseDns, type DnsStatusSummary } from "@/lib/dns-status";
 import { auditDomainDns, type DomainDnsAudit } from "@/lib/domains/dns-audit";
 import { isInboundMxPublished } from "@/lib/domains/receiving-dns";
 import { getDomainDns, type DomainDnsView } from "@/lib/domains/service";
+import { findMailConnector } from "@/lib/mail-connectors/registry";
 import type { DomainRow } from "@/lib/domains/types";
 
 export type DomainDnsViewWithAudit = DomainDnsView & { audit: DomainDnsAudit };
@@ -60,7 +61,7 @@ export async function isDomainDnsReady(
 		const saved = await readSaved<boolean>(env, domain, "ready");
 		if (saved !== null) return saved;
 	}
-	const ready = await isInboundMxPublished(domain);
+	const ready = await isInboundMxPublished(domain, findMailConnector(domain.receivingProvider)?.receiving.matchesMx);
 	if (ready !== null) await save(env, domain, "ready", ready);
 	return ready;
 }

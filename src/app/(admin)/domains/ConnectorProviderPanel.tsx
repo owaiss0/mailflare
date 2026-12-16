@@ -95,8 +95,9 @@ export default function ConnectorProviderPanel({ domain, provider, direction, hi
 	}
 
 	const configured = check?.configured ?? null;
-	const showSetUp = configured !== false && check !== null && !check.ok && (direction === "receiving" || check.hasSetup === true);
-	const showTest = configured !== false && check !== null && check.ok && (direction === "sending" || check.hasTest === true);
+	const unknown = check?.status === "unknown";
+	const showSetUp = configured !== false && check !== null && !check.ok && !unknown && (direction === "receiving" || check.hasSetup === true);
+	const showTest = configured !== false && check !== null && ((direction === "sending" && (check.ok || unknown)) || (direction === "receiving" && check.ok && check.hasTest === true));
 	const inlineAction = (showSetUp || showTest) ? (
 		<>
 			{showSetUp ? (
