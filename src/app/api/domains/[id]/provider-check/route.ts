@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getEnv } from "@/lib/cloudflare";
 import { requireUser } from "@/lib/auth/cookies";
 import { getDomainForUser } from "@/lib/domains/service";
-import { readProviderState } from "@/lib/domains/provider-state";
+import { readProviderState, readSavedProviderStates } from "@/lib/domains/provider-state";
 import { findMailConnector, mailConnector } from "@/lib/mail-connectors/registry";
 import { isMailProvider } from "@/lib/mail-connectors/providers";
 import type { ConnectorCheck } from "@mailflare/plugin-sdk/mail";
@@ -27,7 +27,8 @@ export async function GET(request: Request, { params }: Params) {
 	const recheck = url.searchParams.get("recheck") === "true";
 	if (provider === "none" || !isMailProvider(provider, direction) || !findMailConnector(provider)) return NextResponse.json({ error: "Unknown provider" }, { status: 400 });
 	const origin = originOf(env, request);
-	const check = await readProviderState<ConnectorCheck>(env, domain, `${provider}-${direction}-check`, async () => {
+	const stateKey = `${provider}-${direction}-check` as const;
+	const loadCheck = async (): Promise<ConnectorCheck> => {
 		try {
 			const { connector, host } = mailConnector(env, provider);
 			if (direction === "sending") {
@@ -41,6 +42,16 @@ export async function GET(request: Request, { params }: Params) {
 		} catch (error) {
 			return { ok: false, error: error instanceof Error ? error.message : "Could not reach the provider" };
 		}
-	}, { recheck });
-	return NextResponse.json(check, { headers: { "Cache-Control": "no-store" } });
+	};
+	let check: ConnectorCheck;
+	if (!recheck) {
+		const savedCheck = (await readSavedProviderStates(env, domain))[stateKey] as ConnectorCheck | undefined;
+		check = savedCheck?.ok ? savedCheck : await readProviderState(env, domain, stateKey, loadCheck, { recheck: true });
+	} else {
+		check = await readProviderState(env, domain, stateKey, loadCheck, { recheck: true });
+	}
+	const registered = findMailConnector(provider);
+	const hasSetup = direction === "receiving" || !!registered?.sending.setup;
+	const hasTest = direction === "receiving" && !!registered?.receiving.test;
+	return NextResponse.json({ ...check, hasSetup, hasTest }, { headers: { "Cache-Control": "no-store" } });
 }

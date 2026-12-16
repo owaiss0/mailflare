@@ -138,7 +138,10 @@ export async function receivingPresence(env: CloudflareEnv, domain: DomainRow): 
 	// Connector plugins beyond the five that ship with Mailflare answer for themselves.
 	const others = await Promise.all(listMailProviders()
 		.filter((provider) => !provider.builtin && provider.receives)
-		.map(async (provider) => [provider.id, await connectorReceivingPresence(env, provider.id, domain).catch(() => null)] as const));
+		.map(async (provider) => [
+			provider.id,
+			await readProviderState(env, domain, `${provider.id}-receiving-presence`, () => connectorReceivingPresence(env, provider.id, domain).catch(() => null)),
+		] as const));
 	// A manual zone has nothing on Cloudflare to clean up, even though the row says routing is on.
 	return { ...Object.fromEntries(others), cloudflare: !isManualZone(domain.zoneId) && domain.routingEnabled, resend, ses, imap };
 }

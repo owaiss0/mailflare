@@ -13,8 +13,8 @@ import { isManualZone } from "@/lib/domains/provision";
 import { clearProviderStates, readProviderState } from "@/lib/domains/provider-state";
 import { getPlatformMailer } from "@/lib/domains/platform";
 import { findCloudflareSending, removeCloudflareSending } from "@/lib/domains/cloudflare-sending";
-import { connectorQuery, mailConnector } from "@/lib/mail-connectors/registry";
-import { isMailProvider } from "@/lib/mail-connectors/providers";
+import { connectorQuery, connectorSendingPresence, mailConnector } from "@/lib/mail-connectors/registry";
+import { isMailProvider, listMailProviders } from "@/lib/mail-connectors/providers";
 import { setupDomainDnsRecord } from "@/lib/domains/dns-setup";
 import { MxConflictError } from "@/lib/domains/receiving-dns";
 import { mtaStsBlockedResponse } from "@/lib/deliverability/mta-sts-block-response";
@@ -77,13 +77,19 @@ export async function GET(request: Request, { params }: Params) {
 	const user = await requireUser(env, request);
 	const domain = await getDomainForUser(env, user.id, id);
 	if (!domain) return NextResponse.json({ error: "Not found" }, { status: 404 });
-	const [cloudflare, resendStatus, ses] = await Promise.all([
+	const [cloudflare, resendStatus, ses, ...others] = await Promise.all([
 		findCloudflareSending(env, domain),
 		readProviderState(env, domain, "resend-status", () => connectorQuery<string | null>(env, "resend", "domainStatus", null, domain)),
 		readProviderState(env, domain, "ses-identity", () => connectorQuery<{ registered: boolean; verified: boolean } | null>(env, "ses", "identity", null, domain)),
+		...listMailProviders()
+			.filter((provider) => !provider.builtin && provider.sends)
+			.map(async (provider) => [
+				provider.id,
+				await readProviderState(env, domain, `${provider.id}-sending-presence`, () => connectorSendingPresence(env, provider.id, domain).catch(() => null)),
+			] as const),
 	]);
 	const resend = resendStatus === null ? null : resendStatus !== "not_registered";
-	return NextResponse.json({ cloudflare: !!cloudflare, resend, resendStatus, ses: ses === null ? null : ses.registered, sesVerified: ses?.verified ?? null }, { headers: { "Cache-Control": "no-store" } });
+	return NextResponse.json({ ...Object.fromEntries(others), cloudflare: !!cloudflare, resend, resendStatus, ses: ses === null ? null : ses.registered, sesVerified: ses?.verified ?? null }, { headers: { "Cache-Control": "no-store" } });
 }
 
 const removeSchema = z.object({ target: z.string().refine((value) => value !== "none" && isMailProvider(value, "sending")) });

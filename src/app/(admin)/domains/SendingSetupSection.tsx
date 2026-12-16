@@ -11,12 +11,12 @@ import ResendDomainSection from "./ResendDomainSection";
 import SesSendingConfig from "./SesSendingConfig";
 import EnvProviderStatus from "./EnvProviderStatus";
 import ConnectorProviderPanel from "./ConnectorProviderPanel";
-import { pluginProviders, useMailProviders } from "./use-mail-providers";
+import { orderProviderOptions, pluginProviders, useMailProviders } from "./use-mail-providers";
 import { canSendByDefault, defaultSendingCopy } from "./platform-utils";
 import type { Domain, DomainPlatform, SendingProvider } from "./types";
 
 type Option = Exclude<SendingProvider, "none">;
-type Present = Record<Option, boolean | null>;
+type Present = Record<string, boolean | null | undefined>;
 
 const OPTIONS: { id: Option; titleKey: TranslationKey; descriptionKey: TranslationKey }[] = [
 	{ id: "cloudflare", titleKey: "domains.opt.cfEmail", descriptionKey: "domains.opt.cfSendDesc" },
@@ -57,9 +57,10 @@ export default function SendingSetupSection({ domain, platform, onChange, busy, 
 		requestJson<PresenceResponse>(`/api/domains/${domain.id}/sending`, "GET")
 			.then((data) => {
 				if (!active) return;
-				setPresent({ cloudflare: data.cloudflare ?? null, resend: data.resend ?? null, ses: data.ses ?? null, smtp: null });
-				setResendStatus(data.resendStatus ?? null);
-				setSesStatus(data.sesVerified === null || data.sesVerified === undefined ? null : data.sesVerified ? "verified" : "pending");
+				const { resendStatus: nextResendStatus, sesVerified, ...rest } = data;
+				setPresent({ ...rest, cloudflare: data.cloudflare ?? null, resend: data.resend ?? null, ses: data.ses ?? null, smtp: null });
+				setResendStatus(nextResendStatus ?? null);
+				setSesStatus(sesVerified === null || sesVerified === undefined ? null : sesVerified ? "verified" : "pending");
 			})
 			.catch(() => { if (active) setPresent({ cloudflare: null, resend: null, ses: null, smtp: null }); });
 		return () => { active = false; };
@@ -103,27 +104,30 @@ export default function SendingSetupSection({ domain, platform, onChange, busy, 
 			hint={selected ? t("domains.sendingChoose") : t("domains.sendingNoneSelected")}
 			ok={selected ? okFor(selected) : null}
 			value={domain.sendingProvider}
-			options={[
-				...choices.map((option) => ({ id: option.id, title: t(option.titleKey), description: t(option.descriptionKey) })),
-				...extras.map((provider) => ({ id: provider.id, title: provider.name, description: provider.description ?? "" })),
-			]}
+			options={orderProviderOptions(
+				choices.map((option) => ({ id: option.id, title: t(option.titleKey), description: t(option.descriptionKey) })),
+				extras.map((provider) => ({ id: provider.id, title: provider.name, description: provider.description ?? "" })),
+			)}
 			disabled={busy}
 			onChange={(provider) => onChange?.(provider)}
 			error={message || error}
 			key={domain.id}
 			storageKey={`${domain.id}:sending`}
-			cleanups={OPTIONS.filter((option) => option.id !== selected && present[option.id]).map((option) => ({
-				title: t(option.titleKey),
+			cleanups={[
+				...OPTIONS.filter((option) => option.id !== selected && present[option.id]).map((option) => ({ id: option.id, title: t(option.titleKey) })),
+				...extras.filter((provider) => provider.id !== selected && present[provider.id]).map((provider) => ({ id: provider.id, title: provider.name })),
+			].map((option) => ({
+				title: option.title,
 				busy: removing === option.id,
 				disabled: removing !== null,
-				onClick: () => void cleanUp(option.id, t(option.titleKey)),
+				onClick: () => void cleanUp(option.id, option.title),
 			}))}
 		>
 			{selected === "cloudflare" ? cloudflareConfig
 				: selected === "resend" ? <ResendDomainSection key={domain.id} domainId={domain.id} hostname={domain.hostname} onStatus={setResendStatus} />
 				: selected === "ses" ? <SesSendingConfig key={domain.id} domainId={domain.id} hostname={domain.hostname} onStatus={setSesStatus} />
 				: selected === "smtp" ? <EnvProviderStatus key={domain.id} url={`/api/domains/${domain.id}/smtp-check`} hint={t("domains.smtpServerHint")} onStatus={setSmtpOk} />
-				: extra ? <ConnectorProviderPanel key={`${domain.id}:${extra.id}`} domainId={domain.id} provider={extra.id} direction="sending" hint={extra.description ?? extra.name} onStatus={(value) => setPluginOk((current) => current[extra.id] === value ? current : { ...current, [extra.id]: value })} />
+				: extra ? <ConnectorProviderPanel key={`${domain.id}:${extra.id}`} domain={domain} provider={extra.id} direction="sending" hint={extra.description ?? extra.name} onStatus={(value) => setPluginOk((current) => current[extra.id] === value ? current : { ...current, [extra.id]: value })} />
 				: null}
 		</ProviderSection>
 	);

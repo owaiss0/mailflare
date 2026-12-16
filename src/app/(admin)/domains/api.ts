@@ -63,6 +63,22 @@ export async function runReceivingSetup(domainId: string, provider: string): Pro
 	return true;
 }
 
+/** Runs a sending connector plugin's explicit setup. */
+export async function runSendingSetup(domainId: string, provider: string): Promise<boolean> {
+	await requestJson(`/api/domains/${domainId}/sending/${provider}`, "POST", { action: "setup" });
+	return true;
+}
+
+/** Triggers an authorized live webhook/callback probe for a receiving connector plugin. */
+export async function runReceivingTest(domainId: string, provider: string): Promise<{ ok: boolean; error?: string; detail?: string }> {
+	return requestJson<{ ok: boolean; error?: string; detail?: string }>(`/api/domains/${domainId}/receiving/${provider}`, "POST", { action: "test" });
+}
+
+/** Sends a test email through a verified sending connector plugin. */
+export async function sendConnectorTest(domainId: string, provider: string): Promise<{ ok: boolean; to: string }> {
+	return requestJson<{ ok: boolean; to: string }>(`/api/domains/${domainId}/sending/${provider}`, "POST", { action: "test" });
+}
+
 export type CreateDomainInput = {
 	hostname: string;
 	enableRouting?: boolean;

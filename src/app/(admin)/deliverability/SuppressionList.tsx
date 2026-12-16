@@ -9,6 +9,9 @@ import { Select } from "@/components/ui/select";
 import type { SuppressionPage } from "./types";
 import { confirmSuppression, deleteSuppression, fetchSuppressions, formatEventDate, PAGE_SIZE } from "./utils";
 
+const BUILTIN_SOURCES = new Set(["resend", "ses", "dsn", "admin"]);
+type BuiltinSource = "resend" | "ses" | "dsn" | "admin";
+
 export function SuppressionList({ domainId }: { domainId: string }) {
 	const { t } = useLanguage();
 	const [query, setQuery] = useState("");
@@ -82,7 +85,7 @@ export function SuppressionList({ domainId }: { domainId: string }) {
 					{page?.items.map((row) => <tr key={row.id}>
 						<td className="max-w-64 break-all px-4 py-3" title={row.detail ?? undefined}>{row.email}</td>
 						<td className="px-4 py-3">{t(`deliverability.reason.${row.reason}`)}{!row.confirmed && <span title={t("deliverability.unconfirmedHint")} className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">{t("deliverability.unconfirmed")}</span>}</td>
-						<td className="px-4 py-3">{t(`deliverability.source.${row.source}`)}</td>
+						<td className="px-4 py-3">{BUILTIN_SOURCES.has(row.source) ? t(`deliverability.source.${row.source as BuiltinSource}`) : row.source.charAt(0).toUpperCase() + row.source.slice(1)}</td>
 						<td className="px-4 py-3 text-right tabular-nums">{row.eventCount}</td>
 						<td className="whitespace-nowrap px-4 py-3 text-neutral-600">{formatEventDate(row.lastEventAt)}</td>
 						<td className="space-x-2 whitespace-nowrap px-4 py-3 text-right">{!row.confirmed && <Button type="button" variant="outline" size="sm" aria-label={`${t("deliverability.confirm")} ${row.email}`} onClick={() => void confirm(row.id)}>{t("deliverability.confirm")}</Button>}<Button type="button" variant="outline" size="sm" aria-label={`${t("deliverability.remove")} ${row.email}`} onClick={() => void remove(row.id, row.email)}>{t("deliverability.remove")}</Button></td>

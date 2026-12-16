@@ -49,6 +49,8 @@ export type PluginRecord<T = unknown> = { id: string; data: T; key: string | nul
 export type PluginStorage = {
 	get<T = unknown>(collection: string, id: string): Promise<PluginRecord<T> | null>;
 	put(collection: string, id: string, data: unknown, index?: { key?: string | null; sort?: number | null }): Promise<void>;
+	/** Inserts only when absent using the primary key; returns true when this caller created the row. */
+	claim(collection: string, id: string, data?: unknown): Promise<boolean>;
 	delete(collection: string, id: string): Promise<void>;
 	/** Newest `sort` first; at most 500 rows. */
 	list<T = unknown>(collection: string, options?: { key?: string; limit?: number }): Promise<PluginRecord<T>[]>;

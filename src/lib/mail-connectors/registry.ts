@@ -39,3 +39,8 @@ export async function connectorReceivingPresence(env: CloudflareEnv, provider: C
 	const connector = findMailConnector(provider);
 	return connector ? connector.receiving.presence(createMailHost(env, connector), domain) : null;
 }
+
+export async function connectorSendingPresence(env: CloudflareEnv, provider: ConnectorProvider, domain: ConnectorDomain): Promise<boolean | null> {
+	const connector = findMailConnector(provider);
+	return connector?.sending.presence ? connector.sending.presence(createMailHost(env, connector), domain) : null;
+}

@@ -1,11 +1,9 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Check } from "@/components/icons";
+import { Check, X } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { IconButton } from "@/design-system";
+import { Button, IconButton, Input } from "@/design-system";
 import { StatusRow } from "./status-row";
 import type { CredentialRowProps } from "./types";
 
@@ -23,8 +21,19 @@ export default function CredentialRow({ ok, label, envName, value, savedText, pl
 			badge={badge}
 			surface={surface}
 			action={editing ? (
-				<IconButton aria-label={t("domains.saveCredential", { label })} title={t("domains.saveCredential", { label })} disabled={busy} onClick={onSave}>
-					<Check className="h-4 w-4" />
+				<span className="flex items-center gap-1">
+					<IconButton aria-label={t("domains.saveCredential", { label })} title={t("domains.saveCredential", { label })} disabled={busy} onClick={() => { setFocused(false); onSave(); }}>
+						<Check className="h-4 w-4" />
+					</IconButton>
+					{savedText ? (
+						<IconButton aria-label={t("common.cancel")} title={t("common.cancel")} disabled={busy} onClick={() => { onChange(resetValue); setFocused(false); }}>
+							<X className="h-4 w-4" />
+						</IconButton>
+					) : null}
+				</span>
+			) : focused && savedText ? (
+				<IconButton aria-label={t("common.cancel")} title={t("common.cancel")} disabled={busy} onClick={() => { onChange(resetValue); setFocused(false); }}>
+					<X className="h-4 w-4" />
 				</IconButton>
 			) : extra}
 		>
@@ -35,7 +44,6 @@ export default function CredentialRow({ ok, label, envName, value, savedText, pl
 			) : (
 				<Input
 					autoFocus={focused}
-					onBlur={() => setFocused(false)}
 					type={secret ? "password" : "text"}
 					autoComplete="off"
 					list={list}
@@ -48,7 +56,7 @@ export default function CredentialRow({ ok, label, envName, value, savedText, pl
 						if (event.key === "Enter" && editing) { event.preventDefault(); setFocused(false); onSave(); }
 						if (event.key === "Escape") { onChange(resetValue); setFocused(false); }
 					}}
-					className="bg-white"
+					className="bg-surface"
 				/>
 			)}
 			{note}

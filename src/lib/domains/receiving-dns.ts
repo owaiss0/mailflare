@@ -1,22 +1,11 @@
 import { queryDns } from "@/lib/dns-query";
 import { createDnsRecord, deleteDnsRecord, listMxRecords } from "@/lib/cloudflare-dns";
-import { isInboundSmtpMx, isResendInboundMx } from "@/lib/domains/mx-targets";
+import { isInboundSmtpMx, isResendInboundMx, MxConflictError } from "@/lib/domains/mx-targets";
 import { isManualZone } from "@/lib/domains/provision";
 import type { CfDnsRecord } from "@/lib/cloudflare-api.types";
 import type { DomainRow } from "@/lib/domains/types";
 
-export { isInboundSmtpMx, isResendInboundMx };
-
-/** Thrown when other mail servers' MX records would shadow the one being added. */
-export class MxConflictError extends Error {
-	readonly code = "MX_CONFLICT";
-	constructor(
-		readonly records: { content: string; priority: number }[],
-		message = "This domain has MX records for another mail service. Replace them to receive mail here.",
-	) {
-		super(message);
-	}
-}
+export { isInboundSmtpMx, isResendInboundMx, MxConflictError };
 
 const same = (a: string, b: string) => a.trim().toLowerCase().replace(/\.$/, "") === b.trim().toLowerCase().replace(/\.$/, "");
 
@@ -83,15 +72,20 @@ export async function removeMx(env: CloudflareEnv, domain: DomainRow, matches: (
  * service selected, or on a manual zone left on the Cloudflare default, the self-hosted mail host, Cloudflare's
  * relay, Resend and SES all count.
  */
-export async function isInboundMxPublished(domain: Pick<DomainRow, "hostname" | "receivingProvider" | "zoneId">): Promise<boolean | null> {
+export async function isInboundMxPublished(
+	domain: Pick<DomainRow, "hostname" | "receivingProvider" | "zoneId">,
+	connectorMatcher?: (target: string) => boolean,
+): Promise<boolean | null> {
 	const mailHost = process.env.MAIL_HOSTNAME?.trim() || `mail.${domain.hostname}`;
 	const isCloudflare = (target: string) => /\.mx\.cloudflare\.net\.?$/i.test(target.trim());
 	const isAny = (target: string) => same(target, mailHost) || isCloudflare(target) || isResendInboundMx(target);
-	const matchers = {
+	const matchers: Record<string, ((target: string) => boolean) | undefined> = {
 		cloudflare: isManualZone(domain.zoneId) ? isAny : isCloudflare,
 		resend: isResendInboundMx,
 		ses: isInboundSmtpMx,
 		none: isAny,
 	};
-	return hasPublicMx(domain.hostname, matchers[domain.receivingProvider]);
+	const matcher = matchers[domain.receivingProvider] ?? connectorMatcher;
+	if (!matcher) return null;
+	return hasPublicMx(domain.hostname, matcher);
 }

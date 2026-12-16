@@ -21,3 +21,10 @@ export const pluginProviders = (providers: MailProviderInfo[], direction: "sendi
 /** A provider's display name: its connector's own name, or the id while the list is loading. */
 export const providerName = (providers: MailProviderInfo[], id: string, fallback?: string) =>
 	providers.find((provider) => provider.id === id)?.name ?? fallback ?? id;
+
+/** Inserts connector plugin options immediately after Resend in provider dropdowns. */
+export function orderProviderOptions<T extends { id: string }>(builtIns: T[], plugins: T[]): T[] {
+	const resendIndex = builtIns.findIndex((item) => item.id === "resend");
+	if (resendIndex === -1) return [...builtIns, ...plugins];
+	return [...builtIns.slice(0, resendIndex + 1), ...plugins, ...builtIns.slice(resendIndex + 1)];
+}

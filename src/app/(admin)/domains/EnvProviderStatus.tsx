@@ -1,24 +1,34 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { RefreshCw } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
-import { Alert, Button } from "@/design-system";
+import { Alert, Button, IconButton } from "@/design-system";
 import { requestJson } from "./api";
+import { StatusBadge, StatusRow } from "./status-row";
+import type { DnsTableRecord } from "./types";
 
-type Check = { ok: boolean; error?: string; detail?: string };
+export type ProviderCheckResult = { ok: boolean; status?: "unknown"; error?: string; detail?: string; configured?: boolean; hasSetup?: boolean; hasTest?: boolean; records?: DnsTableRecord[] };
 
 type Props = {
-	/** Answers `{ ok, error?, detail? }`; `?recheck=true` makes it ask the server again. */
+	/** Answers `{ ok, error?, detail?, configured? }`; `?recheck=true` makes it ask the server again. */
 	url: string;
-	hint: string;
-	/** Reports whether the connection works (null while unknown). */
-	onStatus?: (ok: boolean | null) => void;
+	hint?: string;
+	/** Suppresses the unconfigured error box and uses a compact StatusRow matching built-in providers. */
+	hasInlineSetup?: boolean;
+	/** Row title and subtitle when rendering in inline StatusRow mode. */
+	rowTitle?: string;
+	rowHint?: string;
+	/** Extra action buttons rendered beside the recheck icon. */
+	actions?: ReactNode;
+	/** Reports whether the connection works (null while unknown), plus the full check payload. */
+	onStatus?: (ok: boolean | null, check?: ProviderCheckResult | null) => void;
 };
 
-/** Connection check for a provider configured only through environment variables (SMTP, IMAP). */
-export default function EnvProviderStatus({ url, hint, onStatus }: Props) {
+/** Connection check for a provider configured via environment variables or connector plugins. */
+export default function EnvProviderStatus({ url, hint, hasInlineSetup = false, rowTitle, rowHint, actions, onStatus }: Props) {
 	const { t } = useLanguage();
-	const [check, setCheck] = useState<Check | null>(null);
+	const [check, setCheck] = useState<ProviderCheckResult | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [recheck, setRecheck] = useState({ count: 0, fresh: false });
 	const [checkedUrl, setCheckedUrl] = useState(url);
@@ -29,26 +39,82 @@ export default function EnvProviderStatus({ url, hint, onStatus }: Props) {
 
 	useEffect(() => {
 		let active = true;
-		requestJson<Check>(recheck.fresh ? `${url}${url.includes("?") ? "&" : "?"}recheck=true` : url, "GET")
+		const requestUrl = !recheck.fresh || /[?&]recheck=true(?:&|$)/.test(url)
+			? url
+			: `${url}${url.includes("?") ? "&" : "?"}recheck=true`;
+		requestJson<ProviderCheckResult>(requestUrl, "GET")
 			.then((data) => { if (active) setCheck(data); })
 			.catch((error) => { if (active) setCheck({ ok: false, error: error instanceof Error ? error.message : t("domains.providerUnreachable") }); })
 			.finally(() => { if (active) setLoading(false); });
 		return () => { active = false; };
-	}, [url, recheck]);
+	}, [url, recheck, t]);
 
-	useEffect(() => { if (!loading) onStatus?.(check ? check.ok : null); }, [loading, check, onStatus]);
+	const onStatusRef = useRef(onStatus);
+	useEffect(() => {
+		onStatusRef.current = onStatus;
+	}, [onStatus]);
+
+	useEffect(() => {
+		if (loading) return;
+		const status = !check ? null : check.status === "unknown" ? null : check.ok;
+		onStatusRef.current?.(status, check);
+	}, [loading, check]);
 
 	const run = useCallback(() => {
 		setLoading(true);
 		setRecheck((value) => ({ count: value.count + 1, fresh: true }));
 	}, []);
 
+	const unconfigured = check?.configured === false;
+	if (unconfigured && hasInlineSetup) return null;
+	const unknown = check?.status === "unknown";
+
+	if (hasInlineSetup) {
+		if (!check && loading) return <p className="text-xs text-fg-muted">{t("domains.checking")}</p>;
+		if (!check) return null;
+		return (
+			<ul className="space-y-2">
+				<StatusRow
+					ok={check.ok}
+					badge={unknown ? <StatusBadge ok={false} tone="neutral" /> : undefined}
+					surface={unknown ? "bg-surface text-fg" : undefined}
+					title={rowTitle ?? t("domains.envCheck")}
+					hint={rowHint ?? ""}
+					action={(
+						<>
+							{actions}
+							<IconButton aria-label={t("aws.recheck")} title={t("aws.recheck")} onClick={run} disabled={loading}>
+								<RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
+							</IconButton>
+						</>
+					)}
+				>
+					{check.ok || unknown ? (check.detail || t("domains.envConnected")) : check.error}
+				</StatusRow>
+			</ul>
+		);
+	}
+
 	return (
 		<div className="space-y-3">
-			<p className="text-sm text-fg-muted">{hint}</p>
-			{check?.ok ? <Alert tone="success" role="status">{t("domains.envConnected")}{check.detail ? `: ${check.detail}` : ""}</Alert> : null}
-			{check && !check.ok ? <Alert tone="danger" role="alert">{check.error}</Alert> : null}
-			<Button variant="outline" size="sm" onClick={run} disabled={loading}>{loading ? t("domains.envChecking") : t("domains.envCheck")}</Button>
+			{hint ? <p className="text-sm text-fg-muted">{hint}</p> : null}
+			{check?.ok || unknown ? (
+				<div className="flex items-center justify-between gap-2">
+					<Alert tone={unknown ? "warning" : "success"} role="status" className="flex-1">
+						{unknown ? (check.detail || check.error) : `${t("domains.envConnected")}${check.detail ? `: ${check.detail}` : ""}`}
+					</Alert>
+					<div className="flex items-center gap-1">
+						{actions}
+						<IconButton aria-label={t("aws.recheck")} title={t("aws.recheck")} onClick={run} disabled={loading}>
+							<RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
+						</IconButton>
+					</div>
+				</div>
+			) : null}
+			{check && !check.ok && !unknown ? <Alert tone="danger" role="alert">{check.error}</Alert> : null}
+			{!check?.ok && !unknown && !unconfigured ? (
+				<Button variant="outline" size="sm" onClick={run} disabled={loading}>{loading ? t("domains.envChecking") : t("domains.envCheck")}</Button>
+			) : null}
 		</div>
 	);
 }
