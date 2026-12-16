@@ -12,6 +12,7 @@ export type ProviderStateKind =
 	| "aws-report"
 	/** A connector plugin's own check, `<provider>-sending-check` or `<provider>-receiving-check`. */
 	| `${string}-${"sending" | "receiving"}-check`
+	| `${string}-${"sending" | "receiving"}-presence`
 	| `${string}-receiving-view`;
 
 export type ProviderStateOptions = { recheck?: boolean };

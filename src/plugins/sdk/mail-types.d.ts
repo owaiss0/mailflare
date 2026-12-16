@@ -17,8 +17,10 @@ import type { SystemMailInput } from "../../lib/email/system-mail-types";
  */
 export type ConnectorProvider = string;
 
+export type ConnectorDnsRecord = { type: string; name: string; value: string; priority?: number | null; status?: string };
+
 /** What a connector answers when the Domains page asks whether a direction works. `detail` is shown beside a success. */
-export type ConnectorCheck = { ok: boolean; error?: string; detail?: string };
+export type ConnectorCheck = { ok: boolean; error?: string; detail?: string; configured?: boolean; records?: ConnectorDnsRecord[] };
 export type ConnectorDomain = DomainRow;
 
 /** What a folder on a mail server holds. `custom` is one the user made. */
@@ -79,6 +81,11 @@ export type MailHost = {
 		save(domain: ConnectorDomain, kind: string, value: unknown): Promise<void>;
 		clear(domainId?: string): Promise<void>;
 		saved(domain: ConnectorDomain): Promise<Record<string, unknown>>;
+	};
+	/** Access to the plugin's `plugin_records` storage across D1, PostgreSQL, and MySQL. */
+	pluginStorage?: {
+		get<T = unknown>(collection: string, id: string): Promise<T | null>;
+		delete?(collection: string, id: string): Promise<void>;
 	};
 	/** Hostnames of the domains that send through this provider. */
 	domainsSendingThrough(): Promise<string[]>;
@@ -159,7 +166,11 @@ export type MailConnector<Config = unknown> = {
 	/** Returns the Message-ID replies will carry. */
 	send(config: Config, message: OutboundProviderMessage, idempotencyKey?: string): Promise<{ messageId: string }>;
 	sending: {
+		/** Registers the domain on the provider and publishes verification/DKIM records when supported. */
+		setup?(host: MailHost, domain: ConnectorDomain, origin: string): Promise<void>;
 		remove(host: MailHost, domain: ConnectorDomain): Promise<void>;
+		/** Whether this domain still has leftover sending configuration; null when unknown. */
+		presence?(host: MailHost, domain: ConnectorDomain): Promise<boolean | null>;
 		/**
 		 * Whether sending works for this domain, shown on the Domains page. Without it the page runs `configure` and
 		 * reports its error. `recheck` asks the provider again instead of answering from a saved result.
@@ -181,8 +192,12 @@ export type MailConnector<Config = unknown> = {
 	receiving: {
 		/** Sets receiving up for a domain (DNS, webhooks, rules). May be left empty for a connector that needs nothing. */
 		setup(host: MailHost, domain: ConnectorDomain, origin: string, options: { replaceMx: boolean }): Promise<void>;
+		/** Authorized live callback/webhook probe triggered from POST receiving setup. */
+		test?(host: MailHost, domain: ConnectorDomain, origin: string): Promise<ConnectorCheck>;
 		/** Whether receiving works for this domain, shown on the Domains page. Without it the page uses `presence`. */
 		check?(host: MailHost, domain: ConnectorDomain, options: { recheck: boolean; origin: string }): Promise<ConnectorCheck>;
+		/** Matches an inbound MX hostname target in public DNS when Skip DNS / manual zone readiness runs. */
+		matchesMx?(target: string): boolean;
 		/** Null when the provider has no credentials yet. */
 		view(host: MailHost, domain: ConnectorDomain, origin: string): Promise<unknown>;
 		/** Whether the domain still has receiving configuration; null when that cannot be told. */

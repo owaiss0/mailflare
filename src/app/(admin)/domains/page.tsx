@@ -460,8 +460,8 @@ export default function DomainsPage() {
                     <option value="cloudflare">{platform.runtime === "cloudflare" ? t("domains.cloudflareRouting") : t(defaultReceivingCopy(platform).titleKey)}</option>
                   )}
                   <option value="resend">Resend</option>
-                  <option value="ses">Amazon SES</option>
                   {pluginProviders(mailProviders, "receiving").map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+                  <option value="ses">Amazon SES</option>
                   <option value="none">{t("domains.notSelected")}</option>
                 </Select>
               </div>
@@ -490,8 +490,8 @@ export default function DomainsPage() {
                     <option value="cloudflare">{sendsThroughCloudflare(platform) ? t("domains.cloudflareSending") : t(defaultSendingCopy(platform).titleKey)}</option>
                   )}
                   <option value="resend">Resend</option>
-                  <option value="ses">Amazon SES</option>
                   {pluginProviders(mailProviders, "sending").map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+                  <option value="ses">Amazon SES</option>
                   <option value="none">{t("domains.notSelected")}</option>
                 </Select>
               </div>

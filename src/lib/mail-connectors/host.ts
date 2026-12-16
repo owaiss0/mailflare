@@ -5,6 +5,7 @@ import { appSettings, domains } from "@/db/schema";
 import { createDnsRecord, deleteDnsRecord, listDnsRecords } from "@/lib/cloudflare-dns";
 import { getSuppressionMode, recordSuppressionEvents } from "@/lib/deliverability/suppression";
 import { clearProviderStates, readProviderState, readSavedProviderStates, saveProviderState } from "@/lib/domains/provider-state";
+import { createPluginStorage } from "@/lib/plugins/storage";
 import { openMailSocket } from "@/lib/mail-connectors/socket";
 import { isManualZone } from "@/lib/domains/provision";
 import { hasMx, hasMxMatching, publishMx, removeMx } from "@/lib/domains/receiving-dns";
@@ -53,6 +54,16 @@ export function createMailHost(env: CloudflareEnv, connector: Pick<MailConnector
 			save: (domain, kind, value) => saveProviderState(env, domain, kind as ProviderStateKind, value),
 			clear: (domainId) => clearProviderStates(env, domainId),
 			saved: (domain) => readSavedProviderStates(env, domain),
+		},
+		pluginStorage: {
+			get: async <T,>(collection: string, id: string) => {
+				const pluginStorage = createPluginStorage(env, `email-${connector.provider}`);
+				return (await pluginStorage.get<T>(collection, id))?.data ?? null;
+			},
+			delete: async (collection: string, id: string) => {
+				const pluginStorage = createPluginStorage(env, `email-${connector.provider}`);
+				await pluginStorage.delete(collection, id);
+			},
 		},
 		domainsSendingThrough: async () => (await getDb(env).select({ hostname: domains.hostname }).from(domains).where(eq(domains.sendingProvider, connector.provider))).map((row) => row.hostname),
 		// Loaded on use: both reach back into sending, which reaches the connectors.

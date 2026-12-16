@@ -16,31 +16,49 @@ const options = { staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: 1 }
  * records there. A check that has not loaded or cannot be read is left out rather than shown as failing.
  */
 export function useProviderChecks(domain: Domain) {
-	const receivingProvider = domain.receivingProvider === "resend" || domain.receivingProvider === "ses" ? domain.receivingProvider : null;
-	const sendingProvider = domain.sendingProvider === "resend" || domain.sendingProvider === "ses" ? domain.sendingProvider : null;
+	const builtinReceiving = domain.receivingProvider === "resend" || domain.receivingProvider === "ses" ? domain.receivingProvider : null;
+	const builtinSending = domain.sendingProvider === "resend" || domain.sendingProvider === "ses" ? domain.sendingProvider : null;
+	const pluginReceiving = !["none", "cloudflare", "resend", "ses", "imap"].includes(domain.receivingProvider) ? domain.receivingProvider : null;
+	const pluginSending = !["none", "cloudflare", "smtp", "resend", "ses"].includes(domain.sendingProvider) ? domain.sendingProvider : null;
 
 	const receiving = useQuery({
-		queryKey: ["receiving-status", domain.id, receivingProvider],
-		queryFn: () => requestJson<ReceivingStatusResponse>(`/api/domains/${domain.id}/receiving/${receivingProvider}`, "GET"),
-		enabled: !!receivingProvider,
+		queryKey: ["receiving-status", domain.id, builtinReceiving],
+		queryFn: () => requestJson<ReceivingStatusResponse>(`/api/domains/${domain.id}/receiving/${builtinReceiving}`, "GET"),
+		enabled: !!builtinReceiving,
 		...options,
 	});
 	const sending = useQuery({
-		queryKey: ["sending-status", domain.id, sendingProvider],
+		queryKey: ["sending-status", domain.id, builtinSending],
 		queryFn: () => requestJson<SendingStatusResponse>(`/api/domains/${domain.id}/sending`, "GET"),
-		enabled: !!sendingProvider,
+		enabled: !!builtinSending,
+		...options,
+	});
+	const pluginReceivingCheck = useQuery({
+		queryKey: ["receiving-status", domain.id, pluginReceiving],
+		queryFn: () => requestJson<{ ok: boolean }>(`/api/domains/${domain.id}/provider-check?provider=${encodeURIComponent(pluginReceiving!)}&direction=receiving`, "GET"),
+		enabled: !!pluginReceiving,
+		...options,
+	});
+	const pluginSendingCheck = useQuery({
+		queryKey: ["sending-status", domain.id, pluginSending],
+		queryFn: () => requestJson<{ ok: boolean }>(`/api/domains/${domain.id}/provider-check?provider=${encodeURIComponent(pluginSending!)}&direction=sending`, "GET"),
+		enabled: !!pluginSending,
 		...options,
 	});
 
-	const data = receivingProvider ? receiving.data : undefined;
+	const data = builtinReceiving ? receiving.data : undefined;
 	const steps: ReceivingStep[] = data?.credentials === false
 		? [{ key: "key", label: "API key", ok: false }]
 		: data?.view?.steps ?? [];
-	const receivingReady = data?.credentials === false ? false : data?.view ? data.view.ready : null;
+	const receivingReady = pluginReceiving
+		? (pluginReceivingCheck.data ? pluginReceivingCheck.data.ok : null)
+		: data?.credentials === false ? false : data?.view ? data.view.ready : null;
 
-	const verified = sendingProvider === "resend"
-		? sending.data?.resendStatus ? sending.data.resendStatus === "verified" : null
-		: sendingProvider === "ses" ? sending.data?.sesVerified ?? null : null;
+	const verified = pluginSending
+		? (pluginSendingCheck.data ? pluginSendingCheck.data.ok : null)
+		: builtinSending === "resend"
+			? sending.data?.resendStatus ? sending.data.resendStatus === "verified" : null
+			: builtinSending === "ses" ? sending.data?.sesVerified ?? null : null;
 
 	const checks: ProviderCheck[] = [
 		// The API key row only matters while it is missing. Whether receiving and sending work at all is on the badges.

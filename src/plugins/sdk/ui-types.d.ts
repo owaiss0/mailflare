@@ -29,6 +29,13 @@ export type PluginSlotProps = {
 	"mail.list.note": { messageId: string; conversationKey: string; count?: number; preview?: string; variant: "badge" | "popover" };
 	"settings.compose": Record<never, never>;
 	"domains.detail": { domain: { id: string; hostname: string; sendingProvider: string; receivingProvider: string }; runtime: string };
+	"domains.provider": {
+		domain: { id: string; hostname: string; sendingProvider: string; receivingProvider: string };
+		provider: string;
+		direction: "sending" | "receiving";
+		configured: boolean | null;
+		onConfigured: () => void;
+	};
 	"admin.page": Record<never, never>;
 	/** Replaces the Email left menu below Compose; the normal menu shows when no plugin fills it. */
 	"mail.navigation": Record<never, never>;

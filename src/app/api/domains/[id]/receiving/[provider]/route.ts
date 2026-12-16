@@ -50,8 +50,19 @@ export async function POST(request: Request, { params }: Params) {
 	if (!domain) return NextResponse.json({ error: "Not found" }, { status: 404 });
 	const provider = providerSchema.safeParse(rawProvider);
 	if (!provider.success) return NextResponse.json({ error: "Unknown provider" }, { status: 400 });
-	const body = (await request.json().catch(() => ({}))) as { replaceMx?: boolean };
+	const body = (await request.json().catch(() => ({}))) as { replaceMx?: boolean; action?: string };
+	if (body.action !== undefined && body.action !== "setup" && body.action !== "test") {
+		return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+	}
 	try {
+		if (body.action === "test") {
+			const { connector, host } = mailConnector(env, provider.data);
+			if (!connector.receiving.test) {
+				return NextResponse.json({ error: "Receiving test is not available for this provider" }, { status: 400 });
+			}
+			const check = await connector.receiving.test(host, domain, originOf(env, request));
+			return NextResponse.json(check, { headers: noStore });
+		}
 		await setupReceiving(env, domain, provider.data, originOf(env, request), { replaceMx: body.replaceMx === true });
 		return NextResponse.json({ ok: true }, { headers: noStore });
 	} catch (error) {

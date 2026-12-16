@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getDatabaseConfig, withDatabase } from "@/db/with-database";
 import { withStorage } from "@/lib/storage";
+import { mailConnectors } from "@/plugins/generated-mail";
 import { openFileBucket } from "./file-bucket";
 import { mailerConfigFromEnv, openMailer, type Mailer } from "./mailer";
 import { openAssets, openRateLimiter } from "./misc";
@@ -34,7 +35,14 @@ export function createNodeRuntime(): NodeRuntime {
 	const realtime = new RealtimeHubRegistry();
 	const publicDir = resolve(optional("PUBLIC_DIR") ?? "./public");
 
+	const connectorEnv = Object.fromEntries(
+		mailConnectors
+			.flatMap((connector) => [...connector.env, ...(connector.systemMail ? [connector.systemMail.variable] : [])])
+			.map((name) => [name, optional(name)]),
+	);
+
 	const env = {
+		...connectorEnv,
 		DB: database,
 		BUCKET: bucket,
 		EMAIL: mailer,

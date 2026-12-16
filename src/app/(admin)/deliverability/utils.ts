@@ -23,8 +23,8 @@ export async function saveMode(suppressionMode: SuppressionMode): Promise<Delive
 	return json(await authFetch("/api/deliverability/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ suppressionMode }) }));
 }
 
-export async function setFeed(feed: "resend" | "ses", enabled: boolean): Promise<void> {
-	await json(await authFetch(`/api/deliverability/feeds/${feed}`, { method: enabled ? "POST" : "DELETE" }));
+export async function setFeed(feed: string, enabled: boolean): Promise<void> {
+	await json(await authFetch(`/api/deliverability/feeds/${encodeURIComponent(feed)}`, { method: enabled ? "POST" : "DELETE" }));
 }
 
 export async function fetchSuppressions(domainId: string, query: { q: string; reason: string; offset: number }): Promise<SuppressionPage> {

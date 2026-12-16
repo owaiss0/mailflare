@@ -28,8 +28,16 @@ export function SettingsPanel({ settings, onChange }: Props) {
 	}
 
 	const feeds = [
-		{ id: "resend" as const, label: "Resend", connected: settings.feeds.resend },
-		{ id: "ses" as const, label: "Amazon SES", connected: !!settings.feeds.ses },
+		{ id: "resend", label: "Resend", connected: settings.feeds.resend, registered: settings.feeds.resend, manual: false, detail: undefined as string | undefined },
+		{ id: "ses", label: "Amazon SES", connected: !!settings.feeds.ses, registered: !!settings.feeds.ses, manual: false, detail: undefined as string | undefined },
+		...(settings.pluginFeeds ?? []).map((feed) => ({
+			id: feed.id,
+			label: feed.name,
+			connected: feed.connected,
+			registered: feed.registered ?? feed.connected,
+			manual: feed.manual ?? false,
+			detail: feed.detail,
+		})),
 	];
 	return <section className="space-y-5 rounded-2xl bg-white p-5">
 		<div data-setting-block="" className="space-y-2">
@@ -52,8 +60,19 @@ export function SettingsPanel({ settings, onChange }: Props) {
 			<h2 className="text-sm font-semibold text-neutral-900">{t("deliverability.feeds.title")}</h2>
 			<ul className="space-y-2">
 				{feeds.map((feed) => <li key={feed.id} className="flex flex-wrap items-center justify-between gap-3 text-sm">
-					<span><span className="font-medium text-neutral-900">{feed.label}</span> <span className="text-neutral-500">{feed.connected ? t("deliverability.feeds.connected") : t("deliverability.feeds.notConnected")}</span></span>
-					{settings.canEdit && <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void run(feed.id, () => setFeed(feed.id, !feed.connected), t("deliverability.feeds.failed"))}>{feed.connected ? t("deliverability.feeds.disconnect") : t("deliverability.feeds.connect")}</Button>}
+					<span><span className="font-medium text-neutral-900">{feed.label}</span> <span className="text-neutral-500">{feed.connected ? t("deliverability.feeds.connected") : (feed.detail || t("deliverability.feeds.notConnected"))}</span></span>
+					{settings.canEdit && <span className="flex items-center gap-2">
+						{!feed.connected && !feed.manual && (
+							<Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void run(feed.id, () => setFeed(feed.id, true), t("deliverability.feeds.failed"))}>
+								{t("deliverability.feeds.connect")}
+							</Button>
+						)}
+						{(feed.connected || feed.registered) && (
+							<Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void run(feed.id, () => setFeed(feed.id, false), t("deliverability.feeds.failed"))}>
+								{t("deliverability.feeds.disconnect")}
+							</Button>
+						)}
+					</span>}
 				</li>)}
 			</ul>
 			<p className="text-xs text-neutral-500">{t("deliverability.feeds.dsn")}</p>

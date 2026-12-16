@@ -2,6 +2,7 @@ import { queryDns } from "@/lib/dns-query";
 import { createDnsRecord, deleteDnsRecord, listMxRecords } from "@/lib/cloudflare-dns";
 import { isInboundSmtpMx, isResendInboundMx } from "@/lib/domains/mx-targets";
 import { isManualZone } from "@/lib/domains/provision";
+import { mailConnectors } from "@/plugins/generated-mail";
 import type { CfDnsRecord } from "@/lib/cloudflare-api.types";
 import type { DomainRow } from "@/lib/domains/types";
 
@@ -87,11 +88,14 @@ export async function isInboundMxPublished(domain: Pick<DomainRow, "hostname" | 
 	const mailHost = process.env.MAIL_HOSTNAME?.trim() || `mail.${domain.hostname}`;
 	const isCloudflare = (target: string) => /\.mx\.cloudflare\.net\.?$/i.test(target.trim());
 	const isAny = (target: string) => same(target, mailHost) || isCloudflare(target) || isResendInboundMx(target);
-	const matchers = {
+	const matchers: Record<string, ((target: string) => boolean) | undefined> = {
 		cloudflare: isManualZone(domain.zoneId) ? isAny : isCloudflare,
 		resend: isResendInboundMx,
 		ses: isInboundSmtpMx,
 		none: isAny,
 	};
-	return hasPublicMx(domain.hostname, matchers[domain.receivingProvider]);
+	const connectorMatcher = mailConnectors.find((connector) => connector.provider === domain.receivingProvider)?.receiving.matchesMx;
+	const matcher = matchers[domain.receivingProvider] ?? connectorMatcher;
+	if (!matcher) return null;
+	return hasPublicMx(domain.hostname, matcher);
 }
