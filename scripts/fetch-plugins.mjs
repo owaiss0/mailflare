@@ -28,7 +28,18 @@ for (const directory of existsSync(packagesDir) ? readdirSync(packagesDir) : [])
 	const manifest = join(packagesDir, directory, "package.json");
 	if (!existsSync(manifest) || !existsSync(join(packagesDir, directory, ".git"))) continue;
 	const pkg = JSON.parse(readFileSync(manifest, "utf8"));
-	if (pkg.mailflare?.id) local.set(pkg.mailflare.id, pkg.version);
+	if (!pkg.mailflare?.id) continue;
+	const repository = pkg.mailflare.repository;
+	let origin;
+	if (repository) {
+		try {
+			origin = execFileSync("git", ["-C", dirname(manifest), "remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+		} catch {
+			// An unassociated checkout still needs a bare local plugin id.
+		}
+	}
+	const matchesOrigin = origin === `https://github.com/${repository}.git` || origin === `https://github.com/${repository}` || origin === `git@github.com:${repository}.git`;
+	local.set(pkg.mailflare.id, matchesOrigin ? { version: pkg.version, repository } : pkg.version);
 }
 let pins;
 try {

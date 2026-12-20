@@ -153,6 +153,8 @@ export type PluginRoute = {
 	rateLimit?: number;
 	/** Extra permission core checks before the handler runs. */
 	permission?: "domains" | "primary";
+	/** Clear this mail connector's saved checks after a successful primary-admin mutation. */
+	invalidatesMailProviderStatus?: boolean;
 	handler: (input: PluginRouteRequest, ctx: PluginContext) => Response | Promise<Response>;
 };
 

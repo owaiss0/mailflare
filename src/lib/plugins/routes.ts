@@ -5,6 +5,8 @@ import { getClientIp } from "@/lib/auth/client-ip";
 import { getCurrentUser } from "@/lib/auth/cookies";
 import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
 import type { SessionUser } from "@/lib/auth/types";
+import { clearMailProviderStates } from "@/lib/domains/provider-state";
+import { findMailConnector } from "@/lib/mail-connectors/registry";
 import { pluginContext } from "./context";
 import { findPlugin, isPluginEnabled } from "./host";
 import { createRateLimiter, matchRoute } from "./routes-utils";
@@ -52,7 +54,12 @@ export async function dispatchPluginRoute(env: CloudflareEnv, request: Request, 
 		user = result.user;
 	}
 	try {
-		return await route.handler({ request, params, user }, pluginContext(env, plugin));
+		const response = await route.handler({ request, params, user }, pluginContext(env, plugin));
+		if (response.ok && route.invalidatesMailProviderStatus && route.permission === "primary" && request.method !== "GET" && plugin.id.startsWith("email-")) {
+			const connector = findMailConnector(plugin.id.slice("email-".length));
+			if (connector) await clearMailProviderStates(env, connector.provider);
+		}
+		return response;
 	} catch (error) {
 		console.error(`Plugin ${plugin.id} failed in route ${route.path}`, error);
 		return fallback?.() ?? failure("Plugin request failed", 500);

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, like, or } from "drizzle-orm";
 import { getDb } from "@/db";
 import { domainProviderStates } from "@/db/schema";
 import type { DomainRow } from "@/lib/domains/types";
@@ -63,4 +63,11 @@ export async function clearProviderStates(env: CloudflareEnv, domainId?: string)
 	} catch (error) {
 		console.warn("Failed to clear saved provider states", error);
 	}
+}
+
+/** Forgets one connector's answers after its installation-wide settings change. */
+export async function clearMailProviderStates(env: CloudflareEnv, provider: string): Promise<void> {
+	if (!/^[a-z0-9-]+$/.test(provider)) throw new Error("Invalid mail provider");
+	const statuses = ["receiving-check", "receiving-view", "receiving-presence", "sending-check", "sending-view", "sending-presence"];
+	await getDb(env).delete(domainProviderStates).where(or(...statuses.map((kind) => like(domainProviderStates.id, `%:${provider}-${kind}`))));
 }

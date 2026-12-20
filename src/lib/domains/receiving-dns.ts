@@ -14,7 +14,7 @@ export async function listDomainMx(env: CloudflareEnv, domain: DomainRow): Promi
 	return listMxRecords(env, domain.zoneId, domain.hostname);
 }
 
-async function hasPublicMx(hostname: string, matches: (target: string) => boolean): Promise<boolean | null> {
+export async function hasPublicMx(hostname: string, matches: (target: string) => boolean): Promise<boolean | null> {
 	try {
 		const answers = await queryDns(hostname, "MX");
 		return answers.some((answer) => matches(answer.replace(/^\d+\s+/, "")));
@@ -43,7 +43,7 @@ export async function publishMx(
 	env: CloudflareEnv,
 	domain: DomainRow,
 	content: string,
-	options: { replace: boolean; priority?: number },
+	options: { replace: boolean; priority?: number; comment?: string },
 ): Promise<CfDnsRecord[]> {
 	if (isManualZone(domain.zoneId)) return [];
 	const existing = await listDomainMx(env, domain);
@@ -54,7 +54,7 @@ export async function publishMx(
 	// Create the new record first: if it is rejected nothing has been deleted, so the
 	// domain keeps receiving mail where it did.
 	if (!existing.some((record) => same(record.content ?? "", content))) {
-		await createDnsRecord(env, domain.zoneId, { type: "MX", name: domain.hostname, content, priority: options.priority ?? 10, ttl: 3600 });
+		await createDnsRecord(env, domain.zoneId, { type: "MX", name: domain.hostname, content, priority: options.priority ?? 10, ttl: 3600, ...(options.comment ? { comment: options.comment } : {}) });
 	}
 	for (const record of others) if (record.id) await deleteDnsRecord(env, domain.zoneId, record.id);
 	return others;

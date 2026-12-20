@@ -12,7 +12,7 @@ import { formatMessageIdHeader, normalizeMessageId, parseMessageIdList } from "@
 import { createAuditLog } from "@/lib/mailboxes/audit";
 import { hydrateOutboundAttachmentContents, loadMessageAttachmentRefs, storeMessageAttachments, validateAttachments } from "@/lib/email/attachments";
 import type { AttachmentContent } from "@/lib/email/attachment-types";
-import type { OutboundProviderMessage } from "@/lib/email/outbound-provider-types";
+import type { OutboundProviderMessage, OutboundProviderResult } from "@/lib/email/outbound-provider-types";
 import { getOutboundAttachmentMaxMb } from "@/lib/email/attachment-policy";
 import { getOutboundProviderConfig, sendThroughProvider } from "@/lib/email/outbound-provider";
 import { findAccountSender } from "@/lib/mail-accounts";
@@ -307,32 +307,48 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery): Pro
 				contentId: attachment.contentId,
 			})),
 		};
-		const response = customSender ? await customSender(outgoing) : await sendThroughProvider(env, provider, outgoing, jobId);
+		const response: OutboundProviderResult = customSender ? await customSender(outgoing) : await sendThroughProvider(env, provider, outgoing, jobId);
 		accepted = true;
 
 		// A fresh message starts its own conversation; Cloudflare's Message-ID is what
 		// any reply will name in In-Reply-To, so key the thread by it.
-		const threadId = input.threadId ?? normalizeMessageId(response.messageId) ?? messageId;
-		await db
-			.update(messages)
-			.set({
-				status: "sent",
-				providerMessageId: response.messageId,
-				threadId,
-			})
-			.where(eq(messages.id, messageId));
-		// Notes taken while the message waited in the queue keyed its conversation by
-		// the message id; move them onto the thread key the send just established.
-		if (threadId !== messageId) {
+		const providerMessageId = response.receipt?.pending ? null : response.messageId;
+		const threadId = input.threadId ?? normalizeMessageId(providerMessageId) ?? messageId;
+		if (response.receipt) {
+			const { connectorOutboundReceipts, rememberConnectorReceipt } = await import("@/lib/mail-connectors/outbound-receipts");
+			await rememberConnectorReceipt(env, provider.provider, response.receipt.id, {
+				jobId, messageId, mailboxId, threadId, sender: from, recipients: [...to, ...cc, ...bcc],
+				wireMessageId: providerMessageId,
+				requiresFeedback: response.receipt.requiresFeedback,
+				copy: {
+					from, to, cc, bcc, headers: outgoing.headers,
+					attachmentIds: prepared.attachments.flatMap((attachment) => attachment.storageId ? [attachment.storageId] : []),
+				},
+			});
+			if (providerMessageId) {
+				await connectorOutboundReceipts(env, provider.provider).reconcile(
+					response.receipt.id,
+					{ status: "sent", messageId: providerMessageId },
+					{ ...outgoing, html: prepared.html },
+				);
+			}
+		} else {
 			await db
-				.update(conversationNotes)
-				.set({ threadKey: threadId })
-				.where(and(eq(conversationNotes.mailboxId, mailboxId), eq(conversationNotes.threadKey, messageId)));
+				.update(messages)
+				.set({ status: providerMessageId ? "sent" : "queued", providerMessageId, threadId })
+				.where(eq(messages.id, messageId));
+			// Notes taken while the message waited in the queue keyed its conversation by the message id.
+			if (threadId !== messageId) {
+				await db
+					.update(conversationNotes)
+					.set({ threadKey: threadId })
+					.where(and(eq(conversationNotes.mailboxId, mailboxId), eq(conversationNotes.threadKey, messageId)));
+			}
+			await db.update(outboundJobs).set({ status: "sent", updatedAt: new Date() }).where(eq(outboundJobs.id, jobId));
+			// The sender's own copy omits the tracking pixel.
+			if (!customSender && providerMessageId) await saveSentCopy(env, { ...outgoing, html: prepared.html }, providerMessageId);
+			if (providerMessageId) await emitAfterDeliver(env, { messageId, from, to: toAddr });
 		}
-		await db.update(outboundJobs).set({ status: "sent", updatedAt: new Date() }).where(eq(outboundJobs.id, jobId));
-		// The copy kept on the sender's own mail server; without the tracking pixel, so reading it there counts no open.
-		if (!customSender) await saveSentCopy(env, { ...outgoing, html: prepared.html }, response.messageId);
-		await emitAfterDeliver(env, { messageId, from, to: toAddr });
 		if (input.followUpDays) {
 			// The message is already out; a reminder that cannot be stored must not fail the send.
 			await setFollowUp(env, { messageId, userId: input.userId, days: input.followUpDays }).catch((error) => console.error("Follow-up reminder skipped", error));
@@ -340,7 +356,7 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery): Pro
 
 		await dispatchWebhooks(env, input.userId, "message.outbound", {
 			messageId,
-			providerMessageId: response.messageId,
+			providerMessageId,
 			to: toAddr,
 			cc: cc.length ? joinEmailAddressList(cc) : undefined,
 		});

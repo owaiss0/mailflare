@@ -27,7 +27,7 @@ export async function POST(request: Request, { params }: Params) {
 	const { env, provider: id, error } = await authorize(request, provider);
 	if (error || !id) return error;
 	try {
-		return await connectorRoute(env, id, "feed.setup", { origin: originOf(env, request) });
+		return await connectorRoute(env, id, "feed.setup", { request, origin: originOf(env, request) });
 	} catch (cause) {
 		return NextResponse.json({ error: cause instanceof Error ? cause.message : "Feed setup failed" }, { status: 502 });
 	}

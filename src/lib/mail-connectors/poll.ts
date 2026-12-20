@@ -10,6 +10,13 @@ import { createMailHost } from "./host";
  */
 export async function runMailPolling(env: CloudflareEnv): Promise<void> {
 	for (const connector of mailConnectors) {
+		if (connector.pollOutbound) {
+			try {
+				await connector.pollOutbound(createMailHost(env, connector));
+			} catch (error) {
+				console.warn(`Outbound polling for ${connector.name} failed`, error);
+			}
+		}
 		if (!connector.poll) continue;
 		const [row] = await getDb(env).select({ id: domains.id }).from(domains).where(eq(domains.receivingProvider, connector.provider as "imap")).limit(1);
 		if (!row) continue;

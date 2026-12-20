@@ -4,6 +4,12 @@ export type SendingProvider = string;
 /** The provider that sends for a domain, with what its connector needs to do it. */
 export type OutboundProviderConfig = { provider: string; config: unknown };
 
+export type OutboundProviderResult = {
+	messageId: string;
+	/** Asynchronous providers report their own receipt separately from the wire Message-ID. */
+	receipt?: { id: string; pending: boolean; requiresFeedback?: boolean };
+};
+
 export type OutboundProviderAttachment = {
 	filename: string;
 	type: string;

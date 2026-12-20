@@ -3,7 +3,7 @@
  * suppression rules and intake; a connector holds everything that talks to its provider.
  */
 import type { DomainRow } from "../../lib/domains/types";
-import type { OutboundProviderMessage } from "../../lib/email/outbound-provider-types";
+import type { OutboundProviderMessage, OutboundProviderResult } from "../../lib/email/outbound-provider-types";
 import type { ProviderVerdicts } from "../../lib/spam/types";
 import type { SuppressionEntry, SuppressionSource } from "../../lib/deliverability/suppression-utils";
 import type { CfDnsRecord } from "../../lib/cloudflare-api.types";
@@ -20,14 +20,14 @@ export type ConnectorProvider = string;
 export type ConnectorDnsRecord = { type: string; name: string; value: string; priority?: number | null; status?: string };
 
 /** What a connector answers when the Domains page asks whether a direction works. `detail` is shown beside a success or unknown state. */
-export type ConnectorCheck = { ok: boolean; status?: "unknown"; error?: string; detail?: string; configured?: boolean; records?: ConnectorDnsRecord[] };
+export type ConnectorCheck = { ok: boolean; status?: "unknown" | "pending"; error?: string; detail?: string; configured?: boolean; records?: ConnectorDnsRecord[] };
 export type ConnectorDomain = DomainRow;
 
 /** What a folder on a mail server holds. `custom` is one the user made. */
 export type MailFolderRole = "inbox" | "sent" | "drafts" | "spam" | "trash" | "archive" | "custom";
 
 export type { OutboundProviderMessage, ProviderVerdicts };
-export type { OutboundProviderAttachment } from "../../lib/email/outbound-provider-types";
+export type { OutboundProviderAttachment, OutboundProviderResult } from "../../lib/email/outbound-provider-types";
 export type { ReceivingStep, SesReceivingView } from "../../lib/aws/ses-receiving-types";
 export type { ResendDomainView } from "../../lib/domains/resend-domain-types";
 export type { ResendReceivingView } from "../../lib/domains/resend-receiving-types";
@@ -67,12 +67,14 @@ export type MailHost = {
 	dns: {
 		isManaged(domain: ConnectorDomain): boolean;
 		list(domain: ConnectorDomain, query: { type: string; name: string }): Promise<CfDnsRecord[]>;
-		create(domain: ConnectorDomain, record: CloudflareDnsRecordCreate): Promise<void>;
+		create(domain: ConnectorDomain, record: CloudflareDnsRecordCreate): Promise<CfDnsRecord | void>;
 		delete(domain: ConnectorDomain, recordId: string): Promise<void>;
 		/** Throws core's MX conflict error unless `replace` is set. */
-		publishMx(domain: ConnectorDomain, content: string, options: { replace: boolean; priority?: number | null }): Promise<void>;
+		publishMx(domain: ConnectorDomain, content: string, options: { replace: boolean; priority?: number | null; comment?: string }): Promise<void>;
 		removeMx(domain: ConnectorDomain, matches: (content: string) => boolean): Promise<void>;
 		hasMx(domain: ConnectorDomain, content: string): Promise<boolean | null>;
+		/** Checks public DNS even when Mailflare manages the zone. */
+		hasPublishedMx?(domain: ConnectorDomain, matches: (target: string) => boolean): Promise<boolean | null>;
 		hasMxMatching(domain: ConnectorDomain, matches: (target: string) => boolean): Promise<boolean | null>;
 	};
 	/** Saved provider answers shown on the Domains page. */
@@ -85,8 +87,13 @@ export type MailHost = {
 	/** Access to the plugin's `plugin_records` storage across D1, PostgreSQL, and MySQL. */
 	pluginStorage?: {
 		get<T = unknown>(collection: string, id: string): Promise<T | null>;
+		put?(collection: string, id: string, data: unknown): Promise<void>;
 		claim?(collection: string, id: string, data?: unknown): Promise<boolean>;
 		delete?(collection: string, id: string): Promise<void>;
+		/** An expired holder cannot complete or release a newer holder's lease. */
+		lease?(collection: string, id: string, durationMs: number): Promise<"completed" | "busy" | { complete(): Promise<boolean>; release(): Promise<void> }>;
+		pruneCompleted?(collection: string, before: Date): Promise<void>;
+		pruneRecords?(collection: string, before: Date): Promise<void>;
 	};
 	/** Hostnames of the domains that send through this provider. */
 	domainsSendingThrough(): Promise<string[]>;
@@ -99,7 +106,14 @@ export type MailHost = {
 	importMessage(input: { role: MailFolderRole; folder: string; raw: ArrayBuffer; read: boolean; starred: boolean }): Promise<boolean>;
 	suppressions: {
 		mode(): Promise<"off" | "record" | "enforce">;
-		record(input: { sender: string; source: SuppressionSource; entries: SuppressionEntry[] }): Promise<number>;
+		record(input: { sender: string; source: SuppressionSource; entries: SuppressionEntry[]; eventId?: string }): Promise<number>;
+	};
+	/** Resolve an asynchronous provider receipt previously submitted by this installation. */
+	outbound?: {
+		get(receiptId: string): Promise<{ sender: string; recipients: string[] } | null>;
+		pending(): Promise<string[]>;
+		defer(receiptId: string): Promise<void>;
+		reconcile(receiptId: string, outcome: { messageId?: string; status: "sent" | "failed" | "unknown" | "accepted" }): Promise<void>;
 	};
 	/** System mail from a domain of this installation; false when none can send. */
 	sendSystemEmail(input: SystemMailInput): Promise<boolean>;
@@ -165,7 +179,7 @@ export type MailConnector<Config = unknown> = {
 	/** Throws when the provider is selected but not configured. */
 	configure(host: MailHost): Promise<Config>;
 	/** Returns the Message-ID replies will carry. */
-	send(config: Config, message: OutboundProviderMessage, idempotencyKey?: string): Promise<{ messageId: string }>;
+	send(config: Config, message: OutboundProviderMessage, idempotencyKey?: string): Promise<OutboundProviderResult>;
 	sending: {
 		/** Registers the domain on the provider and publishes verification/DKIM records when supported. */
 		setup?(host: MailHost, domain: ConnectorDomain, origin: string): Promise<void>;
@@ -183,6 +197,8 @@ export type MailConnector<Config = unknown> = {
 	 * the connector fetches new mail and hands it to `host.intake`. Throwing leaves the connector's own cursor where it was.
 	 */
 	poll?: (host: MailHost) => Promise<void>;
+	/** Reconcile asynchronous sends independently of the inbound polling schedule. */
+	pollOutbound?: (host: MailHost) => Promise<void>;
 	/**
 	 * Files a copy of a message Mailflare sent on the provider. Called after any provider sends from a domain that
 	 * receives through this one. `messageId` is the one replies will carry.
@@ -199,6 +215,8 @@ export type MailConnector<Config = unknown> = {
 		check?(host: MailHost, domain: ConnectorDomain, options: { recheck: boolean; origin: string }): Promise<ConnectorCheck>;
 		/** Matches an inbound MX hostname target in public DNS when Skip DNS / manual zone readiness runs. */
 		matchesMx?(target: string): boolean;
+		/** Exact targets when an MX hostname may be shared by more than one provider. */
+		expectedMx?(host: MailHost, domain: ConnectorDomain): Promise<string[] | null>;
 		/** Null when the provider has no credentials yet. */
 		view(host: MailHost, domain: ConnectorDomain, origin: string): Promise<unknown>;
 		/** Whether the domain still has receiving configuration; null when that cannot be told. */

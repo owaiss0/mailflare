@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import test, { after, beforeEach } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = mkdtempSync(join(root, "tests", ".tmp-connector-parity-"));
@@ -15,6 +17,14 @@ const state = {
 };
 
 const mocks = {
+	"@/db": "export function getDb(env) { return env.db; }",
+	"@/db/schema": `
+		import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
+		export const pluginRecords = sqliteTable('plugin_records', {
+			id: text('id').primaryKey(), pluginId: text('plugin_id'), collection: text('collection'),
+			recordId: text('record_id'), data: text('data'), indexKey: text('index_key'), sortValue: integer('sort_value'),
+			updatedAt: integer('updated_at', { mode: 'timestamp_ms' }),
+		});`,
 	"@/lib/dns-query": "export async function queryDns(){return globalThis.__parityState.dnsAnswers;}",
 	"@/lib/cloudflare-dns": "export async function createDnsRecord(){}export async function deleteDnsRecord(){}export async function listMxRecords(){return [];}",
 	"@/lib/domains/mx-targets": "export const isInboundSmtpMx=()=>false;export const isResendInboundMx=()=>false;",
@@ -29,6 +39,7 @@ const mocks = {
 			sending:{async presence(){return globalThis.__parityState.presenceResult;}},
 		},
 		{provider:'basic', env:[], settings:[], receiving:{}, sending:{}},
+		{provider:'exact', env:[], settings:[], receiving:{async expectedMx() { return ['inbound-smtp.us-east-1.amazonaws.com']; }}, sending:{}},
 	];`,
 	"@/lib/mail-connectors/host": "export function createMailHost(){return {};}",
 	"@/app/(admin)/domains/api": "export async function requestJson(){return {};}",
@@ -44,6 +55,7 @@ await build({
 			export { isInboundMxPublished } from './src/lib/domains/receiving-dns';
 			export { connectorSendingPresence } from './src/lib/mail-connectors/registry';
 			export { orderProviderOptions } from './src/app/(admin)/domains/use-mail-providers';
+			export { createConnectorLeases } from './src/lib/plugins/storage';
 		`,
 		resolveDir: root,
 		loader: "ts",
@@ -68,17 +80,50 @@ await build({
 				}
 				return null;
 			});
-			builder.onLoad({ filter: /.*/, namespace: "mock" }, (args) => ({ contents: mocks[args.path], loader: "js" }));
+			builder.onLoad({ filter: /.*/, namespace: "mock" }, (args) => ({ contents: mocks[args.path], loader: "js", resolveDir: root }));
 		},
 	}],
 });
 
-const { isDomainDnsReady, isInboundMxPublished, connectorSendingPresence, orderProviderOptions } = await import(pathToFileURL(join(outDir, "bundle.mjs")).href);
+const { isDomainDnsReady, isInboundMxPublished, connectorSendingPresence, orderProviderOptions, createConnectorLeases } = await import(pathToFileURL(join(outDir, "bundle.mjs")).href);
 
 beforeEach(() => {
 	globalThis.__parityState = state;
 	state.dnsAnswers = [];
 	state.presenceResult = null;
+});
+
+test("DNS readiness accepts only the MX expected for the connector's domain", async () => {
+	const env = { BUCKET: { get: async () => null, put: async () => undefined } };
+	const domain = { id: "d1", hostname: "acme.com", receivingProvider: "exact", sendingProvider: "none", zoneId: "manual" };
+	state.dnsAnswers = ["10 inbound-smtp.eu-west-1.amazonaws.com."];
+	assert.equal(await isDomainDnsReady(env, domain), false);
+	state.dnsAnswers = ["10 inbound-smtp.us-east-1.amazonaws.com."];
+	assert.equal(await isDomainDnsReady(env, domain), true);
+});
+
+test("expired connector leases cannot acknowledge or release another worker's delivery", async () => {
+	const sqlite = new Database(":memory:");
+	try {
+		sqlite.exec("CREATE TABLE plugin_records (id TEXT PRIMARY KEY, plugin_id TEXT, collection TEXT, record_id TEXT, data TEXT, index_key TEXT, sort_value INTEGER, updated_at INTEGER)");
+		const env = { db: drizzle(sqlite) };
+		const firstWorker = createConnectorLeases(env, "email-nightmail");
+		const secondWorker = createConnectorLeases(env, "email-nightmail");
+		const first = await firstWorker.lease("delivery", "evt_1", 60_000);
+		assert.equal(await secondWorker.lease("delivery", "evt_1", 60_000), "busy");
+		sqlite.exec("UPDATE plugin_records SET updated_at = 0");
+		const second = await secondWorker.lease("delivery", "evt_1", 60_000);
+		assert.equal(await first.complete(), false);
+		await first.release();
+		assert.equal(await firstWorker.lease("delivery", "evt_1", 60_000), "busy");
+		assert.equal(await second.complete(), true);
+		await second.release();
+		assert.equal(await firstWorker.lease("delivery", "evt_1", 60_000), "completed");
+		await firstWorker.pruneCompleted("delivery", new Date(Date.now() + 1000));
+		assert.equal(typeof await firstWorker.lease("delivery", "evt_1", 60_000), "object");
+	} finally {
+		sqlite.close();
+	}
 });
 
 test("isDomainDnsReady and isInboundMxPublished delegate unknown providers to connector.receiving.matchesMx", async () => {

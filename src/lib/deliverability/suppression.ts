@@ -1,6 +1,6 @@
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
-import { getDb } from "@/db";
-import { appSettings, domains, emailSuppressions, messages } from "@/db/schema";
+import { getDb, type AppDatabase } from "@/db";
+import { appSettings, domains, emailSuppressions, messages, pluginRecords } from "@/db/schema";
 import { getEmailAddressList } from "@/lib/email/address";
 import { newId } from "@/lib/ids";
 import { getAuthorizedSenderAddress } from "@/lib/email/sender";
@@ -50,10 +50,9 @@ export async function domainIdForAddress(env: CloudflareEnv, address: string): P
  * same address for a different original message (`evidenceRef`), or through `confirmSuppression`.
  * An unconfirmed event never alters an entry that is already confirmed, beyond counting.
  */
-export async function recordSuppression(
-	env: CloudflareEnv,
-	input: { domainId: string; email: string; reason: SuppressionReason; source: SuppressionSource; detail?: string | null; userId?: string | null; confirmed?: boolean; evidenceRef?: string | null },
-): Promise<void> {
+type SuppressionWrite = { domainId: string; email: string; reason: SuppressionReason; source: SuppressionSource; detail?: string | null; userId?: string | null; confirmed?: boolean; evidenceRef?: string | null };
+
+function suppressionWrite(db: AppDatabase, input: SuppressionWrite) {
 	const now = new Date();
 	const detail = input.detail?.slice(0, MAX_SUPPRESSION_DETAIL) ?? null;
 	const table = emailSuppressions;
@@ -64,7 +63,7 @@ export async function recordSuppression(
 	const keep = confirmed ? keepStronger : keepStronger ? sql`(${keepStronger} or ${table.confirmed})` : sql`${table.confirmed}`;
 	const choose = <T,>(column: typeof table.reason | typeof table.source | typeof table.detail, value: T) =>
 		keep ? sql`case when ${keep} then ${column} else ${value} end` : value;
-	await getDb(env).insert(table).values({
+	return db.insert(table).values({
 		id: newId("sup"),
 		domainId: input.domainId,
 		email: input.email,
@@ -92,16 +91,34 @@ export async function recordSuppression(
 	});
 }
 
+export async function recordSuppression(env: CloudflareEnv, input: SuppressionWrite): Promise<void> {
+	await suppressionWrite(getDb(env), input);
+}
+
 /** Records verified provider events for the sender's domain. Mode "off" and unknown domains record nothing. */
 export async function recordSuppressionEvents(
 	env: CloudflareEnv,
-	input: { sender: string; source: SuppressionSource; entries: SuppressionEntry[] },
+	input: { sender: string; source: SuppressionSource; entries: SuppressionEntry[]; eventId?: string },
 ): Promise<number> {
 	if (await getSuppressionMode(env) === "off") return 0;
 	const domainId = await domainIdForAddress(env, input.sender);
-	if (!domainId) return 0;
-	for (const entry of input.entries) {
-		await recordSuppression(env, { domainId, email: entry.email, reason: entry.reason, source: input.source, detail: entry.detail, confirmed: !entry.unconfirmed });
+	if (!domainId || !input.entries.length) return 0;
+	const db = getDb(env);
+	const writes = input.entries.map((entry) => suppressionWrite(db, { domainId, email: entry.email, reason: entry.reason, source: input.source, detail: entry.detail, confirmed: !entry.unconfirmed }));
+	if (input.source === "nightmail" && input.eventId && /^[a-f0-9]{64}$/.test(input.eventId)) {
+		const pluginId = "email-nightmail";
+		const collection = "suppression-events";
+		const id = `${pluginId}/${collection}/${input.eventId}`;
+		try {
+			// A duplicate insert aborts the batch before counters or recipients are changed.
+			await db.batch([db.insert(pluginRecords).values({ id, pluginId, collection, recordId: input.eventId, data: "true" }), ...writes]);
+		} catch (error) {
+			const [completed] = await db.select({ id: pluginRecords.id }).from(pluginRecords).where(eq(pluginRecords.id, id)).limit(1);
+			if (completed) return 0;
+			throw error;
+		}
+	} else {
+		for (const write of writes) await write;
 	}
 	return input.entries.length;
 }

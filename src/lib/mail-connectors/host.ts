@@ -5,10 +5,10 @@ import { appSettings, domains } from "@/db/schema";
 import { createDnsRecord, deleteDnsRecord, listDnsRecords } from "@/lib/cloudflare-dns";
 import { getSuppressionMode, recordSuppressionEvents } from "@/lib/deliverability/suppression";
 import { clearProviderStates, readProviderState, readSavedProviderStates, saveProviderState } from "@/lib/domains/provider-state";
-import { createPluginStorage } from "@/lib/plugins/storage";
+import { createConnectorLeases, createPluginStorage } from "@/lib/plugins/storage";
 import { openMailSocket } from "@/lib/mail-connectors/socket";
 import { isManualZone } from "@/lib/domains/provision";
-import { hasMx, hasMxMatching, publishMx, removeMx } from "@/lib/domains/receiving-dns";
+import { hasMx, hasMxMatching, hasPublicMx, publishMx, removeMx } from "@/lib/domains/receiving-dns";
 import type { ProviderStateKind } from "@/lib/domains/provider-state-types";
 
 type SettingColumn = Exclude<keyof typeof appSettings.$inferInsert, "id">;
@@ -42,11 +42,12 @@ export function createMailHost(env: CloudflareEnv, connector: Pick<MailConnector
 		dns: {
 			isManaged: (domain) => !isManualZone(domain.zoneId),
 			list: (domain, query) => listDnsRecords(env, domain.zoneId, query),
-			create: async (domain, record) => { await createDnsRecord(env, domain.zoneId, record); },
+			create: (domain, record) => createDnsRecord(env, domain.zoneId, record),
 			delete: (domain, recordId) => deleteDnsRecord(env, domain.zoneId, recordId),
-			publishMx: async (domain, content, options) => { await publishMx(env, domain, content, { replace: options.replace, priority: options.priority ?? undefined }); },
+			publishMx: async (domain, content, options) => { await publishMx(env, domain, content, { replace: options.replace, priority: options.priority ?? undefined, comment: options.comment }); },
 			removeMx: (domain, matches) => removeMx(env, domain, matches),
 			hasMx: (domain, content) => hasMx(env, domain, content),
+			hasPublishedMx: (domain, matches) => hasPublicMx(domain.hostname, matches),
 			hasMxMatching: (domain, matches) => hasMxMatching(env, domain, matches),
 		},
 		states: {
@@ -56,6 +57,8 @@ export function createMailHost(env: CloudflareEnv, connector: Pick<MailConnector
 			saved: (domain) => readSavedProviderStates(env, domain),
 		},
 		pluginStorage: {
+			...createConnectorLeases(env, `email-${connector.provider}`),
+			put: (collection, id, data) => createPluginStorage(env, `email-${connector.provider}`).put(collection, id, data),
 			get: async <T,>(collection: string, id: string) => {
 				const pluginStorage = createPluginStorage(env, `email-${connector.provider}`);
 				return (await pluginStorage.get<T>(collection, id))?.data ?? null;
@@ -74,6 +77,12 @@ export function createMailHost(env: CloudflareEnv, connector: Pick<MailConnector
 		suppressions: {
 			mode: () => getSuppressionMode(env),
 			record: (input) => recordSuppressionEvents(env, input),
+		},
+		outbound: {
+			get: async (id) => (await import("./outbound-receipts")).connectorOutboundReceipts(env, connector.provider).get(id),
+			pending: async () => (await import("./outbound-receipts")).connectorOutboundReceipts(env, connector.provider).pending(),
+			defer: async (id) => (await import("./outbound-receipts")).connectorOutboundReceipts(env, connector.provider).defer(id),
+			reconcile: async (id, outcome) => (await import("./outbound-receipts")).connectorOutboundReceipts(env, connector.provider).reconcile(id, outcome),
 		},
 		sendSystemEmail: async (input) => (await import("@/lib/email/system-mail")).sendSystemEmail(env, input),
 	};

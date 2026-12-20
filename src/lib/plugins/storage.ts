@@ -1,5 +1,6 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, lt } from "drizzle-orm";
 import type { PluginRecord, PluginStorage } from "@mailflare/plugin-sdk";
+import type { MailHost } from "@mailflare/plugin-sdk/mail";
 import { getDb } from "@/db";
 import { pluginRecords } from "@/db/schema";
 
@@ -7,6 +8,7 @@ const MAX_LIST = 500;
 const MAX_DATA_BYTES = 256 * 1024;
 const NAME = /^[\w$.-]{1,40}$/;
 const RECORD_ID = /^[\w$.@:+-]{1,100}$/;
+const COMPLETED = "completed";
 
 function recordKey(pluginId: string, collection: string, id: string): string {
 	if (!NAME.test(collection)) throw new Error(`Invalid collection name "${collection}"`);
@@ -20,6 +22,41 @@ const toRecord = <T,>(row: typeof pluginRecords.$inferSelect): PluginRecord<T> =
 	key: row.indexKey,
 	sort: row.sortValue,
 });
+
+export function createConnectorLeases(env: CloudflareEnv, pluginId: string): Required<Pick<NonNullable<MailHost["pluginStorage"]>, "lease" | "pruneCompleted" | "pruneRecords">> {
+	return {
+		async lease(collection, id, durationMs) {
+			const db = getDb(env);
+			const key = eq(pluginRecords.id, recordKey(pluginId, collection, id));
+			const token = crypto.randomUUID();
+			const now = new Date();
+			const expires = new Date(now.getTime() + durationMs);
+			const fields = { data: "{}", indexKey: token, sortValue: null, updatedAt: expires };
+			await db.insert(pluginRecords).values({ id: recordKey(pluginId, collection, id), pluginId, collection, recordId: id, ...fields }).onConflictDoNothing();
+			await db.update(pluginRecords).set(fields).where(and(key, lt(pluginRecords.updatedAt, now), eq(pluginRecords.data, "{}")));
+			const [row] = await db.select({ token: pluginRecords.indexKey }).from(pluginRecords).where(key).limit(1);
+			if (row?.token === COMPLETED) return "completed";
+			if (row?.token !== token) return "busy";
+			const owned = and(key, eq(pluginRecords.indexKey, token));
+			return {
+				async complete() {
+					await db.update(pluginRecords).set({ data: "true", indexKey: COMPLETED, updatedAt: new Date() }).where(owned);
+					const [current] = await db.select({ token: pluginRecords.indexKey }).from(pluginRecords).where(key).limit(1);
+					return current?.token === COMPLETED;
+				},
+				async release() {
+					await db.delete(pluginRecords).where(owned);
+				},
+			};
+		},
+		async pruneCompleted(collection, before) {
+			await getDb(env).delete(pluginRecords).where(and(eq(pluginRecords.pluginId, pluginId), eq(pluginRecords.collection, collection), eq(pluginRecords.indexKey, COMPLETED), lt(pluginRecords.updatedAt, before)));
+		},
+		async pruneRecords(collection, before) {
+			await getDb(env).delete(pluginRecords).where(and(eq(pluginRecords.pluginId, pluginId), eq(pluginRecords.collection, collection), lt(pluginRecords.updatedAt, before)));
+		},
+	};
+}
 
 /** Generic storage scoped to one plugin: every query carries the plugin id. */
 export function createPluginStorage(env: CloudflareEnv, pluginId: string): PluginStorage {

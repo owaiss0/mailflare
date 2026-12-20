@@ -12,13 +12,18 @@ import { createMailHost } from "./host";
  */
 export async function saveSentCopy(env: CloudflareEnv, message: OutboundProviderMessage, messageId: string): Promise<void> {
 	try {
-		const hostname = getEmailAddress(message.from).split("@")[1]?.toLowerCase();
-		if (!hostname) return;
-		const [domain] = await getDb(env).select({ provider: domains.receivingProvider }).from(domains).where(eq(domains.hostname, hostname)).limit(1);
-		if (!domain || domain.provider === "none") return;
-		const connector = findMailConnector(domain.provider);
-		if (connector?.saveSent) await connector.saveSent(createMailHost(env, connector), message, messageId);
+		await queueSentCopy(env, message.from, messageId, async () => message);
 	} catch (error) {
 		console.error("Saving the sent copy failed", error);
 	}
+}
+
+/** Loads attachments only when a Sent-folder connector is configured. The caller can retry a failed queue write. */
+export async function queueSentCopy(env: CloudflareEnv, from: string, messageId: string, loadMessage: () => Promise<OutboundProviderMessage>): Promise<void> {
+	const hostname = getEmailAddress(from).split("@")[1]?.toLowerCase();
+	if (!hostname) return;
+	const [domain] = await getDb(env).select({ provider: domains.receivingProvider }).from(domains).where(eq(domains.hostname, hostname)).limit(1);
+	if (!domain || domain.provider === "none") return;
+	const connector = findMailConnector(domain.provider);
+	if (connector?.saveSent) await connector.saveSent(createMailHost(env, connector), await loadMessage(), messageId);
 }

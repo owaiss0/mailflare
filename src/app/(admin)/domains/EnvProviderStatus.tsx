@@ -8,7 +8,7 @@ import { requestJson } from "./api";
 import { StatusBadge, StatusRow } from "./status-row";
 import type { DnsTableRecord } from "./types";
 
-export type ProviderCheckResult = { ok: boolean; status?: "unknown"; error?: string; detail?: string; configured?: boolean; hasSetup?: boolean; hasTest?: boolean; records?: DnsTableRecord[] };
+export type ProviderCheckResult = { ok: boolean; status?: "unknown" | "pending"; error?: string; detail?: string; configured?: boolean; hasSetup?: boolean; hasTest?: boolean; records?: DnsTableRecord[] };
 
 type Props = {
 	/** Answers `{ ok, error?, detail?, configured? }`; `?recheck=true` makes it ask the server again. */
@@ -56,7 +56,7 @@ export default function EnvProviderStatus({ url, hint, hasInlineSetup = false, r
 
 	useEffect(() => {
 		if (loading) return;
-		const status = !check ? null : check.status === "unknown" ? null : check.ok;
+		const status = !check || check.status ? null : check.ok;
 		onStatusRef.current?.(status, check);
 	}, [loading, check]);
 
@@ -67,7 +67,7 @@ export default function EnvProviderStatus({ url, hint, hasInlineSetup = false, r
 
 	const unconfigured = check?.configured === false;
 	if (unconfigured && hasInlineSetup) return null;
-	const unknown = check?.status === "unknown";
+	const awaiting = Boolean(check?.status);
 
 	if (hasInlineSetup) {
 		if (!check && loading) return <p className="text-xs text-fg-muted">{t("domains.checking")}</p>;
@@ -76,8 +76,8 @@ export default function EnvProviderStatus({ url, hint, hasInlineSetup = false, r
 			<ul className="space-y-2">
 				<StatusRow
 					ok={check.ok}
-					badge={unknown ? <StatusBadge ok={false} tone="neutral" /> : undefined}
-					surface={unknown ? "bg-surface text-fg" : undefined}
+						badge={awaiting ? <StatusBadge ok={false} tone="neutral" /> : undefined}
+						surface={awaiting ? "bg-surface text-fg" : undefined}
 					title={rowTitle ?? t("domains.envCheck")}
 					hint={rowHint ?? ""}
 					action={(
@@ -89,7 +89,7 @@ export default function EnvProviderStatus({ url, hint, hasInlineSetup = false, r
 						</>
 					)}
 				>
-					{check.ok || unknown ? (check.detail || t("domains.envConnected")) : check.error}
+						{check.ok || awaiting ? (check.detail || check.error || t("domains.envConnected")) : check.error}
 				</StatusRow>
 			</ul>
 		);
@@ -98,10 +98,10 @@ export default function EnvProviderStatus({ url, hint, hasInlineSetup = false, r
 	return (
 		<div className="space-y-3">
 			{hint ? <p className="text-sm text-fg-muted">{hint}</p> : null}
-			{check?.ok || unknown ? (
+			{check?.ok || awaiting ? (
 				<div className="flex items-center justify-between gap-2">
-					<Alert tone={unknown ? "warning" : "success"} role="status" className="flex-1">
-						{unknown ? (check.detail || check.error) : `${t("domains.envConnected")}${check.detail ? `: ${check.detail}` : ""}`}
+					<Alert tone={awaiting ? "warning" : "success"} role="status" className="flex-1">
+						{awaiting ? (check?.detail || check?.error) : `${t("domains.envConnected")}${check?.detail ? `: ${check.detail}` : ""}`}
 					</Alert>
 					<div className="flex items-center gap-1">
 						{actions}
@@ -111,8 +111,8 @@ export default function EnvProviderStatus({ url, hint, hasInlineSetup = false, r
 					</div>
 				</div>
 			) : null}
-			{check && !check.ok && !unknown ? <Alert tone="danger" role="alert">{check.error}</Alert> : null}
-			{!check?.ok && !unknown && !unconfigured ? (
+			{check && !check.ok && !awaiting ? <Alert tone="danger" role="alert">{check.error}</Alert> : null}
+				{!check?.ok && !awaiting && !unconfigured ? (
 				<Button variant="outline" size="sm" onClick={run} disabled={loading}>{loading ? t("domains.envChecking") : t("domains.envCheck")}</Button>
 			) : null}
 		</div>

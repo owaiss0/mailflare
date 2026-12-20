@@ -3,7 +3,7 @@ import { getDb } from "@/db";
 import { domains } from "@/db/schema";
 import { getEmailAddress } from "@/lib/email/address";
 import { findMailConnector, mailConnector, MissingConnectorError } from "@/lib/mail-connectors/registry";
-import type { OutboundProviderConfig, OutboundProviderMessage } from "@/lib/email/outbound-provider-types";
+import type { OutboundProviderConfig, OutboundProviderMessage, OutboundProviderResult } from "@/lib/email/outbound-provider-types";
 
 /**
  * Each domain picks its own sender: a provider connector (Cloudflare Email Sending, Resend, Amazon SES), or none
@@ -26,7 +26,7 @@ export async function sendThroughProvider(
 	config: OutboundProviderConfig,
 	message: OutboundProviderMessage,
 	idempotencyKey?: string,
-): Promise<{ messageId: string }> {
+): Promise<OutboundProviderResult> {
 	const connector = findMailConnector(config.provider);
 	if (!connector) throw new MissingConnectorError(config.provider);
 	return connector.send(config.config, message, idempotencyKey);
